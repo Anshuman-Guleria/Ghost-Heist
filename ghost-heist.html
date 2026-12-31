@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Ghost Heist</title>
+<style>
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;overflow:hidden;background:#141235;color:#ffe9c2;font-family:Georgia,serif}
+body{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;touch-action:none;user-select:none}
+#hud{display:flex;justify-content:space-between;width:var(--w);font-size:18px}
+#wrap{position:relative;width:var(--w);aspect-ratio:3/4}
+:root{--w:min(96vw,60vh,480px)}
+canvas{width:100%;height:100%;border:3px solid #b9774c;border-radius:120px 120px 12px 12px;display:block}
+#panel{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;text-align:center;padding:24px;background:#141235d9;border-radius:120px 120px 12px 12px}
+#panel[hidden]{display:none}
+h1{font-size:44px;color:#ffb52e;text-shadow:0 4px 0 #7a2948}
+p{line-height:1.5;max-width:28ch}
+#bar{display:flex;gap:16px;width:var(--w)}
+#bar button{font-size:15px;padding:6px 18px}
+button{font:bold 20px Georgia,serif;padding:12px 32px;border:0;border-radius:32px;background:#ffb52e;color:#2a1030;cursor:pointer;box-shadow:0 5px 0 #a8561f}
+button:active{transform:translateY(4px);box-shadow:0 1px 0 #a8561f}
+button:focus-visible{outline:3px solid #7ff5e1}
+#intro{position:fixed;inset:0;z-index:5;background:linear-gradient(#0d0b2b,#3a2460 60%,#a84b5c)}
+#intro[hidden]{display:none}
+#intro svg{position:absolute;inset:0;width:100%;height:100%}
+#intro div{position:relative;display:flex;flex-direction:column;align-items:center;gap:18px;padding-top:12vh;text-align:center}
+#intro h1{font-size:clamp(44px,9vw,96px)}
+.float{animation:float 3s ease-in-out infinite}
+@keyframes float{50%{transform:translateY(-14px)}}
+@media(prefers-reduced-motion:reduce){.float{animation:none}}
+:root{--w:min(96vw,calc((100vh - 120px)*16/9),960px)}
+body{background:radial-gradient(circle at 50% 0,#4b2a6b,#120c2b 70%)}
+#wrap{aspect-ratio:16/9}
+canvas,#panel{border-radius:18px}
+canvas{border:4px solid #ffb52e;box-shadow:0 0 40px #ffb52e55}
+#panel{background:#170f36e6;gap:10px;padding:10px;font-size:clamp(12px,2.4vw,17px);overflow:auto}
+#panel h1{font-size:clamp(24px,5vw,44px)}
+#hud span{background:#2c1d55;border:2px solid #ffb52e;border-radius:20px;padding:4px 16px;font-weight:bold}
+#bar{justify-content:center}
+button{transition:filter .15s}button:hover{filter:brightness(1.15)}
+@media(max-width:600px),(max-height:520px){#panel{position:fixed;border-radius:0;z-index:4}}
+</style>
+</head>
+<body>
+<div id="intro">
+  <svg viewBox="0 0 800 450" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+    <circle cx="660" cy="80" r="42" fill="#ffe9c2"/>
+    <g fill="#ffe9c2"><circle cx="90" cy="60" r="2"/><circle cx="230" cy="130" r="1.5"/><circle cx="520" cy="50" r="2"/><circle cx="740" cy="180" r="1.5"/></g>
+    <path d="M0 340Q200 270 420 330T800 300V450H0Z" fill="#2b1d4d"/>
+    <path d="M90 450V330H150V300Q180 250 210 300V320H320V280Q400 190 480 280V320H590V300Q620 250 650 300V330H710V450Z" fill="#171033"/>
+    <g fill="#ffb52e"><path d="M375 450V385Q400 345 425 385V450Z"/><path d="M170 370V345Q180 330 190 345V370ZM610 370V345Q620 330 630 345V370ZM265 380V355Q275 340 285 355V380ZM515 380V355Q525 340 535 355V380Z"/></g>
+    <g class="float" fill="#7ff5e1" opacity=".75"><path d="M120 250V225Q140 195 160 225V250L150 242L140 250L130 242Z"/><path d="M640 230V210Q655 188 670 210V230L662 224L655 230L648 224Z"/></g>
+  </svg>
+  <div>
+    <h1>Ghost Heist</h1>
+    <p>Rob the haveli. Outrun yourself.</p>
+    <button id="enter">Start</button>
+  </div>
+</div>
+<div id="hud"><span id="score">Score: 0</span><span id="best">Best: 0</span></div>
+<div id="wrap">
+  <canvas id="c" width="1280" height="720"></canvas>
+  <div id="panel">
+    <h1 id="title">Ghost Heist</h1>
+    <p id="msg">Grab the coin, reach the door, dodge your own ghosts. Escape fast for combos, skim past ghosts for bonus points, and grab blue gems to freeze them.</p>
+    <p id="next"></p>
+    <button id="play">Begin heist</button>
+    <p>Drag anywhere, or use arrow keys / WASD</p>
+  </div>
+</div>
+<div id="bar"><button id="pause">Pause</button><button id="mute">Sound on</button></div>
+<script>
+// ===== Change these to tune the game =====
+const SPEED = 3.2;      // thief speed
+const GRACE = 70;       // safe time at round start (60 = 1 second)
+const HIT = 20;         // how close a ghost must be to catch you
+const PILLARS = [[130,70],[462,70],[296,156],[130,242],[462,242]]; // x, y (size 48)
+
+const W = 640, H = 360, $ = id => document.getElementById(id);
+const g = $('c').getContext('2d'); g.scale(2, 2);
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let score = 0, combo = 1, gt = 0, freeze = 0, gem = null, shake = 0, muted = false, near = new Set(), bits = [], texts = [];
+let state = 'menu', thief, coin, door, ghosts, path, tick, got, loot, drag, moved, best = 0, audio;
+const keys = {};
+try { best = +localStorage.getItem('ghostHeistScore') || 0; } catch (e) {}
+$('best').textContent = 'Best: ' + best;
+
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const blocked = (x, y, r) => PILLARS.some(([px, py]) =>
+  x > px - r && x < px + 48 + r && y > py - r && y < py + 48 + r);
+
+function spot(away) {
+  let p;
+  do p = { x: 30 + Math.random() * 580, y: 45 + Math.random() * 290 };
+  while (blocked(p.x, p.y, 22) || dist(p, away) < 170);
+  return p;
+}
+
+function beep(freq, len = .1) {
+  if (!audio || muted) return;
+  const o = audio.createOscillator(), v = audio.createGain(), t = audio.currentTime;
+  o.type = 'triangle'; o.frequency.value = freq;
+  v.gain.setValueAtTime(.12, t); v.gain.exponentialRampToValueAtTime(.001, t + len);
+  o.connect(v).connect(audio.destination); o.start(t); o.stop(t + len);
+}
+
+function round(start) {
+  thief = { ...start }; coin = spot(thief); door = spot(coin);
+  path = []; tick = 0; gt = 0; freeze = 0; near.clear();
+  gem = loot % 3 === 2 ? spot(thief) : null; got = false; moved = false; drag = null;
+}
+
+function begin() {
+  try { audio = audio || new AudioContext(); } catch (e) {}
+  ghosts = []; loot = 0; score = 0; combo = 1; bits = []; texts = []; state = 'play';
+  round({ x: 40, y: 320 });
+  hud(); $('panel').hidden = true;
+}
+
+// A ghost walks its path forward, then backward, forever
+function ghostAt(p) {
+  const n = p.length - 1, t = gt % (n * 2 || 1);
+  return p[t <= n ? t : n * 2 - t];
+}
+
+const SKINS = [[0, 'Rani', '#e8447a'], [1500, 'Neel', '#3d8bff'], [4000, 'Panna', '#22b573'], [8000, 'Sona', '#ffb52e']];
+const skin = () => SKINS.filter(k => best >= k[0]).pop();
+function goal() {
+  const k = SKINS.find(k => best < k[0]);
+  $('next').textContent = k ? `${k[0] - best} more points on your best unlocks the ${k[1]} thief` : 'All thieves unlocked!';
+}
+goal();
+function hud() { $('score').textContent = `Score: ${score}  x${combo}`; }
+function burst(p, color, n = 18) {
+  if (calm) return;
+  for (let i = 0; i < n; i++)
+    bits.push({ x: p.x, y: p.y, vx: Math.random() * 6 - 3, vy: Math.random() * 6 - 3, life: 40, color });
+}
+function say(text, p) { texts.push({ text, x: Math.max(60, Math.min(580, p.x)), y: p.y, life: 60 }); }
+function add(n) {
+  score += n; hud();
+  if (score > best) {
+    best = score; $('best').textContent = 'Best: ' + best;
+    try { localStorage.setItem('ghostHeistScore', best); } catch (e) {}
+  }
+}
+
+function caught() {
+  burst(thief, '#e8447a', 50); shake = calm ? 0 : 20;
+  state = 'over'; beep(110, .5);
+  $('title').textContent = 'Caught!';
+  $('msg').textContent = `Score ${score}. Escapes: ${loot}. Rank: ${['Pocket picker', 'Night burglar', 'Haveli legend'][Math.min(2, Math.floor(loot / 4))]}.`;
+  $('play').textContent = 'Play again';
+  goal(); $('panel').hidden = false;
+}
+
+function update() {
+  let dx = (keys.arrowright || keys.d ? 1 : 0) - (keys.arrowleft || keys.a ? 1 : 0);
+  let dy = (keys.arrowdown || keys.s ? 1 : 0) - (keys.arrowup || keys.w ? 1 : 0);
+  if (drag && Math.hypot(drag.dx, drag.dy) > 8) { dx = drag.dx; dy = drag.dy; }
+  const len = Math.hypot(dx, dy);
+  if (len) moved = true;
+  if (!moved) return; // time waits until you move
+
+  if (len) {
+    const nx = Math.max(12, Math.min(W - 12, thief.x + dx / len * SPEED));
+    const ny = Math.max(12, Math.min(H - 12, thief.y + dy / len * SPEED));
+    if (!blocked(nx, thief.y, 11)) thief.x = nx;
+    if (!blocked(thief.x, ny, 11)) thief.y = ny;
+  }
+  path.push({ ...thief });
+
+  if (tick > GRACE && !freeze) {
+    for (const p of ghosts) {
+      const d = dist(ghostAt(p), thief);
+      if (d < HIT) return caught();
+      if (d < HIT + 12 && !near.has(p)) { near.add(p); add(25 * combo); say('Close call! +' + 25 * combo, thief); beep(1200); }
+    }
+  }
+  tick++;
+  if (freeze) freeze--; else gt++;
+  if (gem && dist(thief, gem) < 20) { burst(gem, '#6fc3ff'); gem = null; freeze = 180; say('Ghosts frozen!', thief); beep(1500, .3); }
+
+  if (!got && dist(thief, coin) < 22) { got = true; beep(880); burst(coin, '#ffd24a'); say('Now escape!', coin); }
+  if (got && dist(thief, door) < 22) {
+    ghosts.push(path); loot++; beep(520, .25);
+    combo = tick < 360 ? Math.min(5, combo + 1) : 1;
+    add(100 * combo); burst(door, '#7ff5e1', 30); say('+' + 100 * combo, door);
+    round(thief);
+  }
+}
+
+function circle(x, y, r, color) {
+  g.fillStyle = color; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+}
+
+function figure(p, body, ghost) {
+  const bob = calm ? 0 : Math.sin(performance.now() / 120 + p.x / 20) * 1.5, x = p.x, y = p.y + bob;
+  g.fillStyle = body; g.beginPath(); g.arc(x, y - 2, 12, Math.PI, 0); g.lineTo(x + 12, y + 12);
+  if (ghost) for (let i = 1; i <= 4; i++) g.lineTo(x + 12 - i * 6, y + (i % 2 ? 7 : 13));
+  else g.lineTo(x - 12, y + 12);
+  g.fill();
+  if (!ghost) { g.fillStyle = '#1b1035'; g.fillRect(x - 12, y - 7, 24, 8); }
+  for (const e of [-4, 4]) { circle(x + e, y - 3, 3, '#fff'); circle(x + e, y - 3, 1.4, '#1b1035'); }
+}
+
+function draw(time) {
+  g.save();
+  if (shake > .5) { g.translate((Math.random() - .5) * shake, (Math.random() - .5) * shake); shake *= .9; }
+  g.fillStyle = '#29245c'; g.fillRect(0, 0, W, H);
+  g.strokeStyle = '#ffffff12'; g.lineWidth = 1;
+  for (let x = 0; x < W; x += 40) g.strokeRect(x, -1, 40, H + 2);
+  for (let y = 0; y < H; y += 40) g.strokeRect(-1, y, W + 2, 40);
+  g.strokeStyle = '#ffb52e30'; g.lineWidth = 3;
+  for (const rad of [30, 60, 90]) { g.beginPath(); g.arc(W / 2, H / 2, rad, 0, 7); g.stroke(); }
+  for (const [x, y] of PILLARS) {
+    g.fillStyle = '#7a4a3a'; g.fillRect(x, y + 6, 48, 48);
+    g.fillStyle = '#c98a5a'; g.fillRect(x, y, 48, 42);
+    const f = calm ? 0 : Math.sin(time / 90 + x + y);
+    circle(x + 24, y + 21, 17 + f * 2, '#ffb52e33');
+    circle(x + 24, y + 24, 7, '#7a2948');
+    circle(x + 24, y + 17, 4 + f, '#ffd24a');
+  }
+  if (state === 'menu') return g.restore();
+
+  g.fillStyle = got ? '#ffb52e' : '#55406a';
+  g.beginPath(); g.roundRect(door.x - 16, door.y - 20, 32, 40, [16, 16, 3, 3]); g.fill();
+  circle(door.x + 8, door.y + 4, 2.5, '#2a1030');
+  if (!got) {
+    circle(coin.x, coin.y, 11, '#ffd24a');
+    circle(coin.x, coin.y, 6, '#d99018');
+  }
+  g.globalAlpha = tick > GRACE ? .75 : .25;
+  for (const p of ghosts) {
+    const q = ghostAt(p);
+    circle(q.x, q.y, 17 + (calm ? 0 : Math.sin(time / 150) * 2), freeze ? '#6fc3ff55' : '#7ff5e133');
+    figure(q, freeze ? '#6fc3ff' : '#7ff5e1', true);
+  }
+  g.globalAlpha = 1;
+
+  if (gem) { circle(gem.x, gem.y, 13, '#6fc3ff44'); circle(gem.x, gem.y, 7, '#6fc3ff'); }
+  circle(thief.x, thief.y, 34, '#ffd24a22');
+  figure(thief, skin()[2]);
+  if (got) circle(thief.x, thief.y - 17, 6, '#ffd24a');
+
+  if (!moved) {
+    g.fillStyle = '#ffe9c2'; g.font = '16px Georgia'; g.textAlign = 'center';
+    g.fillText(loot ? 'Move when you’re ready' : 'Move to begin', W / 2, 24);
+  }
+  bits = bits.filter(b => b.life-- > 0);
+  for (const b of bits) { b.x += b.vx; b.y += b.vy; g.fillStyle = b.color; g.fillRect(b.x, b.y, 4, 4); }
+  texts = texts.filter(t => t.life-- > 0);
+  g.font = 'bold 18px Georgia'; g.textAlign = 'center'; g.fillStyle = '#fff';
+  for (const t of texts) g.fillText(t.text, t.x, t.y -= .5);
+  g.restore();
+}
+
+// Fixed 60 updates per second, same speed on every screen
+let last = 0, acc = 0;
+function loop(time) {
+  acc += Math.min(time - last, 100); last = time;
+  while (acc >= 1000 / 60) { if (state === 'play') update(); acc -= 1000 / 60; }
+  draw(time);
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+function togglePause() {
+  if (state !== 'play' && state !== 'pause') return;
+  state = state === 'play' ? 'pause' : 'play'; drag = null;
+  $('pause').textContent = state === 'pause' ? 'Resume' : 'Pause';
+}
+$('pause').onclick = e => { togglePause(); e.target.blur(); };
+$('mute').onclick = e => { muted = !muted; e.target.textContent = muted ? 'Sound off' : 'Sound on'; e.target.blur(); };
+addEventListener('keydown', e => {
+  if (e.key.toLowerCase() === 'p') togglePause();
+  if (e.code === 'Space' && state === 'over' && $('intro').hidden) { e.preventDefault(); begin(); }
+});
+$('play').onclick = begin;
+$('enter').onclick = () => { $('intro').hidden = true; $('play').focus(); };
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (k.startsWith('arrow')) e.preventDefault();
+  keys[k] = true;
+});
+addEventListener('keyup', e => keys[e.key.toLowerCase()] = false);
+addEventListener('blur', () => { for (const k in keys) keys[k] = false; drag = null; });
+addEventListener('pointerdown', e => $('intro').hidden && e.target.tagName !== 'BUTTON' && (drag = { x: e.clientX, y: e.clientY, dx: 0, dy: 0 }));
+addEventListener('pointermove', e => { if (drag) { drag.dx = e.clientX - drag.x; drag.dy = e.clientY - drag.y; } });
+addEventListener('pointerup', () => drag = null);
+addEventListener('pointercancel', () => drag = null);
+</script>
+</body>
+</html>
